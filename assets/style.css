@@ -193,6 +193,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: cent
 /* كل تطبيق بلون أيقونته */
 .btn.car { background: linear-gradient(135deg, #2b4fae, #0a1430); color: #fff; border: 1px solid rgba(127, 166, 255, .3); box-shadow: 0 8px 22px rgba(34, 64, 143, .3); }
 .btn.niz { background: linear-gradient(135deg, #5b82ff, #1a3ab8); color: #fff; }
+.btn.buy { background: linear-gradient(135deg, #d9a64a, #b0813c); color: #1b1c1e; border: 1px solid rgba(176, 129, 60, .4); box-shadow: 0 8px 22px rgba(176, 129, 60, .32); }
 .icon.car { box-shadow: 0 6px 18px rgba(34, 64, 143, .3); }
 .icon.niz { box-shadow: 0 6px 18px rgba(91, 130, 255, .3); }
 
