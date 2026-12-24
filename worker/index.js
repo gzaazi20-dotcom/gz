@@ -65,6 +65,58 @@ export class Licenses extends DurableObject {
   }
 }
 
+// ٣) المباريات: بروكسي api-football — المفتاح سرّ في الـWorker (APIFOOTBALL_KEY)، والنتيجة
+//    مخزّنة عالميًا في Durable Object واحد فتُخدم كل الأجهزة من جلب واحد (نحترم حد 100/يوم المجاني).
+//    بطولات api-football: دوري روشن 307، كأس الملك 504، الإنجليزي 39، الإسباني 140، الإيطالي 135،
+//    الألماني 78، الفرنسي 61، أبطال أوروبا 2، الأوروبي 3، أبطال آسيا للنخبة 848.
+const AF_LEAGUES = new Set([307, 504, 39, 140, 135, 78, 61, 2, 3, 848]);
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export class MatchesCache extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS cache (d TEXT PRIMARY KEY, j TEXT NOT NULL, at INTEGER NOT NULL)");
+  }
+  async day(date, ttlMs) {
+    const now = Date.now();
+    const row = [...this.ctx.storage.sql.exec("SELECT j, at FROM cache WHERE d = ?", date)][0];
+    if (row && now - row.at < ttlMs) return JSON.parse(row.j);
+    const key = this.env.APIFOOTBALL_KEY;
+    if (!key) return { configured: false };
+    let data;
+    try {
+      const r = await fetch("https://v3.football.api-sports.io/fixtures?date=" + date, { headers: { "x-apisports-key": key } });
+      if (!r.ok) throw new Error("upstream " + r.status);
+      const j = await r.json();
+      const resp = (j && j.response) || [];
+      const filtered = resp.filter((m) => m && m.league && AF_LEAGUES.has(m.league.id));
+      data = { configured: true, response: filtered };
+    } catch (e) {
+      if (row) return JSON.parse(row.j); // نخدم آخر نسخة مخزّنة عند تعذّر الجلب
+      return { configured: true, response: [], error: String((e && e.message) || e) };
+    }
+    this.ctx.storage.sql.exec("INSERT INTO cache (d, j, at) VALUES (?, ?, ?) ON CONFLICT(d) DO UPDATE SET j = excluded.j, at = excluded.at", date, JSON.stringify(data), now);
+    return data;
+  }
+}
+
+async function matches(req, env) {
+  const url = new URL(req.url);
+  const date = url.searchParams.get("date") || "";
+  const H = { "access-control-allow-origin": "*", "x-content-type-options": "nosniff" };
+  if (req.method !== "GET") return new Response(null, { status: 405, headers: H });
+  if (!DATE_RE.test(date)) return Response.json({ error: "bad" }, { status: 400, headers: { ...H, "cache-control": "no-store" } });
+  const today = new Date().toISOString().slice(0, 10);
+  const ttl = date === today ? 20 * 60 * 1000 : 6 * 60 * 60 * 1000; // اليوم أسرع تحديثًا، غيره أطول
+  const edge = date === today ? 300 : 3600;
+  try {
+    const data = await env.MATCHES.get(env.MATCHES.idFromName("global")).day(date, ttl);
+    return Response.json(data, { headers: { ...H, "cache-control": "public, max-age=" + edge } });
+  } catch {
+    return Response.json({ error: "unavailable" }, { status: 503, headers: { ...H, "cache-control": "no-store" } });
+  }
+}
+
 async function sha256hex(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -121,6 +173,8 @@ export default {
     const url = new URL(req.url);
 
     if (url.pathname === "/api/activate") return activate(req, env);
+
+    if (url.pathname === "/api/matches") return matches(req, env);
 
     if (url.pathname === "/api/downloads") {
       if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
